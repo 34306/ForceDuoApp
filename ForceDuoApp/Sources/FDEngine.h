@@ -23,7 +23,7 @@ extern NSErrorDomain const FDErrorDomain;
 @property (nonatomic, readonly, nullable) NSString *storePath;
 @property (nonatomic, readonly) NSString *lastLog;
 
-/// Grants access to the lsd cache with worse_query, reads and parses every user app.
+/// Grants access to the lsd cache through hotd0g, reads and parses every user app.
 - (nullable NSArray<FDAppRecord *> *)loadApps:(NSError **)error;
 
 /// bundleID -> @[major, minor, patch]. Writes only the SDK fields of those records
