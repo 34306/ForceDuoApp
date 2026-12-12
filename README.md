@@ -3,6 +3,8 @@ Force iPhone Duo's application use latest SDK to adaptive and supports iPhone Du
 
 > [!WARNING]
 > worse_query got patched on 27.3 beta 2 so it won’t work anymore if you updated to 27.3b2. iOS 27.2.1 still safe!
+>
+> **27.3 support:** the grant layer can be swapped to [hotd0g](https://github.com/lostfnm/hotd0g) (siriactionsd sandbox escape, iOS 15.0–27.3) and the lsd record layout grew to 608 bytes in the 27.3 release — verified working on iPhone19,4 / iOS 27.3.0 (24C65). See the hotd0g branch/PR.
 
 # Story
 I actually do it myself on Genshin Impact by using this bug (worse_query) already for a while, [check this](https://x.com/Little_34306/status/2118348221147992214?a=jNEfqdbm-pyJBUv4170)!

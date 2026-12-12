@@ -1,5 +1,4 @@
 #import "FDEngine.h"
-#import "worse_query.h"
 #import "FDSandbox.h"
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -16,12 +15,17 @@
 NSErrorDomain const FDErrorDomain = @"ForceDuo";
 
 // LaunchServices "Bundle" record layouts (CoreServicesStore v2), keyed by record size.
-// 604 bytes: iOS 27.3. 592 bytes: iOS 27.1, verified against this Duo's store.
+// 608 bytes: iOS 27.3 release (24C65), verified against a live iPhone19,4 store export:
+// 182/482 Bundle records fully validate and the signer field decodes real identities.
+// Relative to the 604 beta layout, only bundleName and placeholder moved (+4): the
+// release inserted 4 bytes between signer (0x88) and bundleName (0x144).
+// 604 bytes: iOS 27.3 beta. 592 bytes: iOS 27.1, verified against this Duo's store.
 typedef struct {
     uint32_t size;
     NSUInteger identifier, identifier2, kind, sdk, name, name2, signer, bundleName, placeholder;
 } FDLayout;
 static const FDLayout kLayouts[] = {
+    {608, 0x0c, 0x18, 0x1c, 0x48, 0x78, 0x08, 0x88, 0x148, 0x248},
     {604, 0x0c, 0x18, 0x1c, 0x48, 0x78, 0x08, 0x88, 0x144, 0x244},
     {592, 0x0c, 0x14, 0x18, 0x44, 0x74, 0x08, 0x84, 0x140, 0x23c},
 };
@@ -205,6 +209,11 @@ static BOOL fdStoreOpens(NSString *path, NSError **error) {
 
 #pragma mark - File helpers
 
+// hotd0g grants are consumed into process-wide sandbox state and have no
+// per-handle release (hotd0g's own PoC behaves the same way). Kept as a no-op
+// so the cleanup paths below stay unchanged.
+static void FDGrantRelease(int64_t token) { (void)token; }
+
 static NSData *readAll(int fd, NSUInteger maximum) {
     NSMutableData *data = [NSMutableData data];
     char buffer[65536];
@@ -355,7 +364,7 @@ static NSArray<NSString *> *mappedStoreDirectories(NSMutableString *log) {
 - (void)close {
     if (self.dir >= 0) close(self.dir);
     self.dir = -1;
-    worse_query_release(self.token);
+    FDGrantRelease(self.token);
     self.token = -1;
 }
 - (NSString *)storePath { return [self.directory stringByAppendingPathComponent:self.storeName]; }
@@ -405,7 +414,7 @@ static NSArray<NSString *> *mappedStoreDirectories(NSMutableString *log) {
     int dir = open(directory.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) {
         if (!quiet) [_log appendFormat:@"    open dir errno %d\n", errno];
-        worse_query_release(token);
+        FDGrantRelease(token);
         return nil;
     }
     NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:nil];
@@ -423,7 +432,7 @@ static NSArray<NSString *> *mappedStoreDirectories(NSMutableString *log) {
     }
     if (!best) {
         close(dir);
-        worse_query_release(token);
+        FDGrantRelease(token);
         return nil;
     }
     FDAccess *access = [FDAccess new];
@@ -435,12 +444,8 @@ static NSArray<NSString *> *mappedStoreDirectories(NSMutableString *log) {
 }
 
 - (FDAccess *)openStoreAccess:(NSError **)error {
-    [_log appendFormat:@"App Groups entitled: %@ → using %@\n",
-        [FDEntitledAppGroups() componentsJoinedByString:@", "] ?: @"-", FDResolvedAppGroup() ?: @"(none)"];
-    if (!FDResolvedAppGroup()) {
-        if (error) *error = fdError(NSLocalizedString(@"This copy of Force Duo was signed without an App Group, so it cannot reach the LaunchServices cache. Re-sign it with App Groups enabled (AltStore/SideStore do this automatically; in Sideloadly keep the app's entitlements).", nil));
-        return nil;
-    }
+    // Grants come from hotd0g now, which needs no App Group; the old gate that
+    // required one is gone. Sideloader-rewritten group IDs no longer matter.
     NSMutableOrderedSet<NSString *> *candidates = [NSMutableOrderedSet orderedSet];
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:kStoreDirKey];
     if (saved) [candidates addObject:saved];
@@ -466,7 +471,7 @@ static NSArray<NSString *> *mappedStoreDirectories(NSMutableString *log) {
         int64_t token = FDGrantAccess(root, NULL);
         NSError *listError = nil;
         NSArray<NSString *> *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:&listError];
-        worse_query_release(token);
+        FDGrantRelease(token);
         [_log appendFormat:@"Root %@: token %lld, %lu entries, error %ld\n", root, token,
             (unsigned long)names.count, (long)listError.code];
         for (NSString *name in names) {

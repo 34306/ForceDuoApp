@@ -116,8 +116,11 @@ struct Sidebar: View {
             }
             Section("Credits") {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: "hotd0g").font(.subheadline.monospaced().weight(.semibold))
+                    Text("Sandbox escape by Simon Münch (lostfnm), licensed under GPL-3.0.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Text(verbatim: "worse_query").font(.subheadline.monospaced().weight(.semibold))
-                    Text("Sandbox extension PoC by Taj C (forcequit), licensed under GPL-3.0.")
+                    Text("Sandbox extension PoC by Taj C (forcequit), licensed under GPL-3.0. Patched in iOS 27.3 beta 2; hotd0g replaces it here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
