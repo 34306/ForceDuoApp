@@ -6,6 +6,8 @@ struct SDKVersion: Comparable, Hashable, Codable, CustomStringConvertible {
     static let target = SDKVersion(major: 27, minor: 1, patch: 0)
     /// Written when an app has to go back to the legacy interface but its real SDK is unknown.
     static let legacyFallback = SDKVersion(major: 26, minor: 0, patch: 0)
+    /// iPad UI without dual screen: high enough for iPad mode on Duo, below the adaptive threshold.
+    static let iPadOnly = SDKVersion(major: 27, minor: 0, patch: 0)
 
     static func < (a: SDKVersion, b: SDKVersion) -> Bool {
         (a.major, a.minor, a.patch) < (b.major, b.minor, b.patch)
@@ -63,12 +65,14 @@ enum AppStatus {
     case forced        // we forced it and it's still forced
     case drifted       // we forced it but an update/rebuild reset it
     case revertPending // switched off, but the cache still (or again) holds the forced SDK
+    case forcedDown    // native app forced to legacy SDK (single screen)
     case legacy        // old SDK, not forced
 
     var label: LocalizedStringKey {
         switch self {
         case .native: "Native"
         case .forced: "Forced"
+        case .forcedDown: "Single Screen"
         case .drifted: "Re-apply needed"
         case .revertPending: "Revert pending"
         case .legacy: "Legacy SDK"
@@ -78,6 +82,7 @@ enum AppStatus {
         switch self {
         case .native: .secondary
         case .forced: .green
+        case .forcedDown: .purple
         case .drifted: .orange
         case .revertPending: .orange
         case .legacy: .blue
@@ -90,6 +95,7 @@ enum AppStatus {
 private struct SavedState: Codable {
     var forced: [String]
     var originals: [String: OriginalSDK]
+    var singleScreen: [String]?
 }
 
 private enum StateStore {
@@ -169,6 +175,8 @@ final class AppCatalog {
     private(set) var forced: Set<String>
     /// Original SDK of each app before we touched it. Never dropped while that install exists.
     private(set) var originals: [String: OriginalSDK]
+    /// Apps explicitly marked for single-screen mode (force SDK down).
+    private(set) var singleScreen: Set<String>
 
     private var scannedBackups = ""
 
@@ -176,7 +184,8 @@ final class AppCatalog {
         let state = StateStore.load()
         forced = Set(state.forced)
         originals = state.originals
-        selection = forced
+        singleScreen = Set(state.singleScreen ?? [])
+        selection = forced.union(singleScreen.filter { forced.contains($0) })
     }
 
     private func original(of app: InstalledApp) -> OriginalSDK? {
@@ -185,7 +194,16 @@ final class AppCatalog {
     }
 
     func status(of app: InstalledApp) -> AppStatus {
-        if original(of: app) != nil || forced.contains(app.id) {
+        if singleScreen.contains(app.id) {
+            if forced.contains(app.id) { return .forcedDown }
+            if original(of: app) != nil { return .revertPending }
+        }
+        let orig = original(of: app)
+        if orig != nil || forced.contains(app.id) {
+            if let o = orig, o.sdk >= .target {
+                if app.sdk < .target { return forced.contains(app.id) ? .forcedDown : .revertPending }
+                return .native
+            }
             if app.sdk == .target { return forced.contains(app.id) ? .forced : .revertPending }
             if app.sdk < .target { return forced.contains(app.id) ? .drifted : .legacy }
             return .native
@@ -193,9 +211,7 @@ final class AppCatalog {
         return app.sdk >= .target ? .native : .legacy
     }
 
-    func canToggle(_ app: InstalledApp) -> Bool {
-        status(of: app) != .native
-    }
+    func canToggle(_ app: InstalledApp) -> Bool { true }
 
     /// An app that sits exactly on the forced SDK with no record of ours: either really built with
     /// it, or forced by a copy of Force Duo whose data is gone. Only the user can tell.
@@ -224,13 +240,25 @@ final class AppCatalog {
         persist()
     }
 
+    func markSingleScreen(_ app: InstalledApp) {
+        singleScreen.insert(app.id)
+        selection.insert(app.id)
+        persist()
+    }
+
+    func unmarkSingleScreen(_ app: InstalledApp) {
+        singleScreen.remove(app.id)
+        selection.remove(app.id)
+        persist()
+    }
+
     func apps(for filter: AppFilter, search: String) -> [InstalledApp] {
         apps.filter { app in
             let s = status(of: app)
             let passes: Bool = switch filter {
             case .all: true
             case .legacy: s == .legacy || s == .drifted
-            case .forced: s == .forced || s == .drifted || s == .revertPending
+            case .forced: s == .forced || s == .forcedDown || s == .drifted || s == .revertPending
             case .native: s == .native
             }
             guard passes else { return false }
@@ -246,12 +274,21 @@ final class AppCatalog {
         var changes: [String: SDKVersion] = [:]
         for app in apps {
             let wanted = selection.contains(app.id)
-            if wanted, app.sdk < .target {
-                changes[app.id] = .target
-            } else if !wanted, app.sdk == .target, let record = original(of: app), record.sdk < .target {
-                changes[app.id] = record.sdk
-            } else if !wanted, app.sdk == .target, forced.contains(app.id), original(of: app) == nil {
-                changes[app.id] = .legacyFallback     // switched on by us, original never recorded
+            let orig = original(of: app)
+            if wanted && singleScreen.contains(app.id) {
+                if app.sdk != .iPadOnly { changes[app.id] = .iPadOnly }
+            } else if wanted {
+                if app.sdk < .target { changes[app.id] = .target }
+            } else {
+                if singleScreen.contains(app.id), let record = orig, app.sdk == .iPadOnly {
+                    changes[app.id] = record.sdk
+                } else if let record = orig, record.sdk < .target, app.sdk == .target {
+                    changes[app.id] = record.sdk
+                } else if let record = orig, record.sdk >= .target, app.sdk < .target {
+                    changes[app.id] = record.sdk
+                } else if forced.contains(app.id), orig == nil, app.sdk == .target {
+                    changes[app.id] = .legacyFallback
+                }
             }
         }
         return changes
@@ -261,7 +298,12 @@ final class AppCatalog {
         Binding(
             get: { self.selection.contains(app.id) },
             set: { on in
-                if on { self.selection.insert(app.id) } else { self.selection.remove(app.id) }
+                if on {
+                    self.selection.insert(app.id)
+                } else {
+                    self.selection.remove(app.id)
+                    self.singleScreen.remove(app.id)
+                }
             })
     }
 
@@ -311,9 +353,12 @@ final class AppCatalog {
             }
         }
         forced = forced.filter { byID[$0] != nil }
+        singleScreen = singleScreen.filter { byID[$0] != nil }
         for app in apps where app.sdk < .target {
-            // A legacy value on disk is the truth for this install.
+            // A legacy value on disk is the truth for this install, unless we forced an app down to single screen.
             if forced.contains(app.id) || (originals[app.id] != nil && originals[app.id]?.guessed == false) {
+                if singleScreen.contains(app.id) { continue }
+                if let existing = originals[app.id], existing.sdk >= .target { continue }
                 originals[app.id] = OriginalSDK(sdk: app.sdk, container: app.container, guessed: false)
             }
         }
@@ -352,8 +397,8 @@ final class AppCatalog {
         guard !changes.isEmpty else { return }
         applying = true
         defer { applying = false }
-        // Record originals before the first force.
-        for app in apps where changes[app.id] == .target && original(of: app) == nil {
+        // Record originals before the first force (up or down).
+        for app in apps where changes[app.id] != nil && original(of: app) == nil {
             originals[app.id] = OriginalSDK(sdk: app.sdk, container: app.container, guessed: false)
         }
         persist()
@@ -366,8 +411,9 @@ final class AppCatalog {
         case .success(let summary):
             // The originals stay: lsd can write its own copy over the cache before the restart,
             // and the revert (or the force) then has to be applied again.
-            for (id, version) in changes where version != .target { forced.remove(id) }
-            for (id, version) in changes where version == .target { forced.insert(id) }
+            for id in changes.keys {
+                if selection.contains(id) { forced.insert(id) } else { forced.remove(id) }
+            }
             persist()
             // Make lsd load the written cache right away; only SpringBoard is left to restart.
             await reloadLaunchServices()
@@ -405,6 +451,6 @@ final class AppCatalog {
     }
 
     private func persist() {
-        StateStore.save(SavedState(forced: forced.sorted(), originals: originals))
+        StateStore.save(SavedState(forced: forced.sorted(), originals: originals, singleScreen: singleScreen.sorted()))
     }
 }
