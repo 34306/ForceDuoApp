@@ -2,7 +2,9 @@
 Force iPhone Duo's application use latest SDK to adaptive and supports iPhone Duo, normally it just fall back to iPad UI
 
 > [!NOTE]
-> **Version 2.1**: works without iCloud Drive. **Version 2.0** added [hotd0g](#credit) (sandbox escape for iOS 15.0 – 27.3 RC), so Force Duo now works on **iOS 27.3 beta 2 and later, up to 27.3 RC**.
+> For anyone gettings issue like E01a, please make sure your signing provision file is matching exactly the bundle id it gives, otherwise it will always error (needed for siri bug thing) OR just use Sideloadly/Altstore.
+> **Version 2.1**: works without iCloud Drive.
+> **Version 2.0** added [hotd0g](#credit) (sandbox escape for iOS 15.0 – 27.3), so Force Duo now works on **iOS 27.3 beta 2 and later, up to 27.3 RC and 27.3 final**.
 > worse_query (patched in 27.3 beta 2) is kept as a fallback for older builds.
 
 # Install
