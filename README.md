@@ -1,5 +1,5 @@
 # ForceDuoApp
-Force iPhone Duo's application use latest SDK to adaptive and supports iPhone Duo, normally it just fall back to iPad UI
+Force iPhone Duo's application use latest SDK to adaptive and supports iPhone Duo, normally it just falls back to iPad UI
 
 > [!NOTE]
 > For anyone gettings issue like E01a, please make sure your signing provision file is matching exactly the bundle id it gives, otherwise it will always error (needed for siri bug thing) OR just use Sideloadly/Altstore.
