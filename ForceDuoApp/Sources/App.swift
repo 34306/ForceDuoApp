@@ -243,7 +243,7 @@ struct AppListView: View {
                         AppRow(app: app)
                     }
                 } footer: {
-                    Text("Turn an app on to force SDK \(SDKVersion.target.description). Turn a forced app off to restore its original SDK. Touch and hold an app that is stuck on SDK \(SDKVersion.target.description) to send it back to the legacy SDK.")
+                    Text("Turn a legacy app on to force SDK \(SDKVersion.target.description) (dual screen). Turn a native app on to force single screen (SDK \(SDKVersion.legacyFallback.description)). Turn off to restore the original SDK.")
                 }
             }
         }
@@ -302,8 +302,9 @@ struct AppRow: View {
                     Tag(text: Text(verbatim: "SDK \(app.sdk)"), tint: .secondary)
                     Tag(text: Text(status.label), tint: status.tint)
                     if !app.storeSigned { Tag(text: Text("Sideload"), tint: .purple) }
-                    if wanted && app.sdk < .target { Tag(text: Text(verbatim: "→ \(SDKVersion.target)"), tint: .green) }
-                    if !wanted && (status == .forced || status == .revertPending) { Tag(text: Text("→ original"), tint: .red) }
+                    if wanted && catalog.singleScreen.contains(app.id) && status != .forcedDown { Tag(text: Text(verbatim: "→ \(SDKVersion.iPadOnly)"), tint: .purple) }
+                    if wanted && !catalog.singleScreen.contains(app.id) && app.sdk < .target { Tag(text: Text(verbatim: "→ \(SDKVersion.target)"), tint: .green) }
+                    if !wanted && (status == .forced || status == .forcedDown || status == .revertPending) { Tag(text: Text("→ original"), tint: .red) }
                 }
             }
             Spacer(minLength: 8)
@@ -318,6 +319,12 @@ struct AppRow: View {
             catalog.binding(for: app).wrappedValue.toggle()
         }
         .contextMenu {
+            if !catalog.singleScreen.contains(app.id) {
+                Button("Force Single Screen", systemImage: "rectangle.on.rectangle.slash") { catalog.markSingleScreen(app) }
+            }
+            if catalog.singleScreen.contains(app.id) || status == .forcedDown {
+                Button("Restore Dual Screen", systemImage: "rectangle.on.rectangle") { catalog.unmarkSingleScreen(app) }
+            }
             if catalog.canMarkLegacy(app) {
                 Button("Revert to legacy SDK", systemImage: "clock.arrow.circlepath") { catalog.markLegacy([app]) }
             }
